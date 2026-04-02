@@ -1,0 +1,127 @@
+# Transactional sender domains for receipt/order detection
+# Used by mailflow classifier (Tier 1 rules)
+# Last updated: 2026-04-02
+
+ecommerce:
+  - amazon.com
+  - amazon.co.uk
+  - shopify.com
+  - stripe.com
+  - paypal.com
+  - ebay.com
+  - etsy.com
+  - walmart.com
+  - target.com
+  - bestbuy.com
+  - apple.com
+  - aliexpress.com
+  - wish.com
+  - wayfair.com
+  - costco.com
+  - homedepot.com
+  - lowes.com
+  - macys.com
+  - nordstrom.com
+  - gap.com
+
+travel:
+  - united.com
+  - delta.com
+  - aa.com
+  - southwest.com
+  - jetblue.com
+  - airbnb.com
+  - booking.com
+  - expedia.com
+  - hotels.com
+  - kayak.com
+  - tripadvisor.com
+  - marriott.com
+  - hilton.com
+  - hertz.com
+  - uber.com
+
+finance:
+  - chase.com
+  - bankofamerica.com
+  - wellsfargo.com
+  - citi.com
+  - capitalone.com
+  - amex.com
+  - discover.com
+  - venmo.com
+  - paypal.com
+  - squareup.com
+  - robinhood.com
+  - fidelity.com
+  - vanguard.com
+  - schwab.com
+  - coinbase.com
+
+food_delivery:
+  - doordash.com
+  - ubereats.com
+  - grubhub.com
+  - postmates.com
+  - instacart.com
+  - seamless.com
+  - caviar.com
+  - gopuff.com
+  - hungryroot.com
+  - hellofresh.com
+
+services:
+  - uber.com
+  - lyft.com
+  - netflix.com
+  - spotify.com
+  - hulu.com
+  - disneyplus.com
+  - youtube.com
+  - dropbox.com
+  - github.com
+  - notion.so
+  - slack.com
+  - zoom.us
+  - atlassian.com
+  - figma.com
+  - linear.app
+
+social:
+  - facebook.com
+  - instagram.com
+  - twitter.com
+  - x.com
+  - linkedin.com
+  - reddit.com
+  - pinterest.com
+  - tiktok.com
+  - discord.com
+  - threads.net
+
+# Patterns that match noreply-style sender local parts
+noreply_patterns:
+  - "^no.?reply@"
+  - "^do.?not.?reply@"
+  - "^noreply@"
+  - "^mailer-daemon@"
+  - "^postmaster@"
+
+# ESP (Email Service Provider) domains — bulk senders
+esp_domains:
+  - mailchimp.com
+  - sendgrid.net
+  - constantcontact.com
+  - klaviyo.com
+  - campaign-monitor.com
+  - mailgun.com
+  - postmarkapp.com
+  - sendinblue.com
+  - brevo.com
+  - convertkit.com
+  - drip.com
+  - activecampaign.com
+  - aweber.com
+  - getresponse.com
+  - hubspot.com
+  - intercom.io

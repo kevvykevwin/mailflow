@@ -1,0 +1,45 @@
+796
+From: Alice Smith <alice@example.com>
+To: Me <me@example.com>
+Cc: Bob Jones <bob@example.com>
+Subject: Hello from Alice
+Date: Mon, 01 Jan 2024 10:00:00 +0000
+Message-ID: <abc123@example.com>
+In-Reply-To: <prev456@example.com>
+References: <prev456@example.com>
+List-Unsubscribe: <mailto:unsub@example.com?subject=unsubscribe>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="boundary42"
+
+--boundary42
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hello,
+
+This is a plain text test email from Alice.
+It has two lines of body content.
+
+--boundary42
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body><p>Hello,</p><p>This is a <b>plain text</b> test email from Alice.</p></body></html>
+
+--boundary42--
+
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>flags</key>
+	<integer>0</integer>
+	<key>date-last-viewed</key>
+	<integer>0</integer>
+	<key>conversation-id</key>
+	<integer>101</integer>
+	<key>remote-id</key>
+	<string>1234</string>
+</dict>
+</plist>

@@ -161,12 +161,16 @@ def discover_accounts(mail_path: Path) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+def table_exists(conn: sqlite3.Connection, table: str) -> bool:
     """Return True if *table* exists in the database."""
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
     ).fetchone()
     return row is not None
+
+
+# Keep private alias for internal callers that haven't been updated yet.
+_table_exists = table_exists
 
 
 def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -183,7 +187,39 @@ def _rows_to_dicts(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
 
 def _check_required_tables(conn: sqlite3.Connection, tables: list[str]) -> bool:
     """Return True only if every table in *tables* exists."""
-    return all(_table_exists(conn, t) for t in tables)
+    return all(table_exists(conn, t) for t in tables)
+
+
+# ---------------------------------------------------------------------------
+# Shared SQL fragments
+# ---------------------------------------------------------------------------
+
+_MESSAGE_SELECT = """
+    m.ROWID                 AS message_id,
+    COALESCE(s.subject, '') AS subject,
+    COALESCE(a.address, '') AS sender_address,
+    COALESCE(a.comment, '') AS sender_name,
+    m.date_sent             AS date_sent,
+    m.date_received         AS date_received,
+    m.date_last_viewed      AS date_last_viewed,
+    CASE WHEN (m.flags & 1) != 0 THEN 1 ELSE 0 END AS is_read,
+    COALESCE(mb.url, '')    AS mailbox_url,
+    m.mailbox               AS mailbox_id
+"""
+
+_MESSAGE_JOINS = """
+    FROM messages m
+    LEFT JOIN subjects  s  ON m.subject = s.ROWID
+    LEFT JOIN addresses a  ON m.sender  = a.ROWID
+    LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
+"""
+
+
+def _fixup_message_rows(rows: list[dict]) -> list[dict]:
+    """Cast the integer ``is_read`` column to bool in-place and return *rows*."""
+    for row in rows:
+        row["is_read"] = bool(row.get("is_read", 0))
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -283,21 +319,8 @@ def list_messages(
     where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
     sql = f"""
-        SELECT
-            m.ROWID                 AS message_id,
-            COALESCE(s.subject, '') AS subject,
-            COALESCE(a.address, '') AS sender_address,
-            COALESCE(a.comment, '') AS sender_name,
-            m.date_sent             AS date_sent,
-            m.date_received         AS date_received,
-            m.date_last_viewed      AS date_last_viewed,
-            CASE WHEN (m.flags & 1) != 0 THEN 1 ELSE 0 END AS is_read,
-            COALESCE(mb.url, '')    AS mailbox_url,
-            m.mailbox               AS mailbox_id
-        FROM messages m
-        LEFT JOIN subjects  s  ON m.subject = s.ROWID
-        LEFT JOIN addresses a  ON m.sender  = a.ROWID
-        LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
+        SELECT {_MESSAGE_SELECT}
+        {_MESSAGE_JOINS}
         {where_clause}
         ORDER BY m.date_received DESC
         LIMIT ? OFFSET ?
@@ -306,11 +329,7 @@ def list_messages(
 
     try:
         rows = conn.execute(sql, params).fetchall()
-        result = _rows_to_dicts(rows)
-        # Cast is_read to bool
-        for row in result:
-            row["is_read"] = bool(row.get("is_read", 0))
-        return result
+        return _fixup_message_rows(_rows_to_dicts(rows))
     except sqlite3.OperationalError as exc:
         log.warning("list_messages failed: %s", exc)
         return []
@@ -339,24 +358,12 @@ def get_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any] | N
         log.warning("Required tables missing — cannot fetch message")
         return None
 
-    sql = """
+    sql = f"""
         SELECT
-            m.ROWID                 AS message_id,
-            COALESCE(s.subject, '') AS subject,
-            COALESCE(a.address, '') AS sender_address,
-            COALESCE(a.comment, '') AS sender_name,
-            m.date_sent             AS date_sent,
-            m.date_received         AS date_received,
-            m.date_last_viewed      AS date_last_viewed,
-            CASE WHEN (m.flags & 1) != 0 THEN 1 ELSE 0 END AS is_read,
+            {_MESSAGE_SELECT},
             m.flags                 AS flags,
-            COALESCE(mb.url, '')    AS mailbox_url,
-            m.mailbox               AS mailbox_id,
             m.conversation_id       AS thread_id
-        FROM messages m
-        LEFT JOIN subjects  s  ON m.subject = s.ROWID
-        LEFT JOIN addresses a  ON m.sender  = a.ROWID
-        LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
+        {_MESSAGE_JOINS}
         WHERE m.ROWID = ?
         LIMIT 1
     """
@@ -383,7 +390,7 @@ def _fetch_recipients(
 
     Returns an empty list if the recipients table is absent or the query fails.
     """
-    if not _table_exists(conn, "recipients"):
+    if not table_exists(conn, "recipients"):
         return []
 
     # type column: 0=to, 1=cc, 2=bcc (empirically observed)
@@ -460,21 +467,8 @@ def search_messages(
     where_clause = "WHERE " + " AND ".join(conditions)
 
     sql = f"""
-        SELECT
-            m.ROWID                 AS message_id,
-            COALESCE(s.subject, '') AS subject,
-            COALESCE(a.address, '') AS sender_address,
-            COALESCE(a.comment, '') AS sender_name,
-            m.date_sent             AS date_sent,
-            m.date_received         AS date_received,
-            m.date_last_viewed      AS date_last_viewed,
-            CASE WHEN (m.flags & 1) != 0 THEN 1 ELSE 0 END AS is_read,
-            COALESCE(mb.url, '')    AS mailbox_url,
-            m.mailbox               AS mailbox_id
-        FROM messages m
-        LEFT JOIN subjects  s  ON m.subject = s.ROWID
-        LEFT JOIN addresses a  ON m.sender  = a.ROWID
-        LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
+        SELECT {_MESSAGE_SELECT}
+        {_MESSAGE_JOINS}
         {where_clause}
         ORDER BY m.date_received DESC
         LIMIT ?
@@ -483,10 +477,7 @@ def search_messages(
 
     try:
         rows = conn.execute(sql, params).fetchall()
-        result = _rows_to_dicts(rows)
-        for row in result:
-            row["is_read"] = bool(row.get("is_read", 0))
-        return result
+        return _fixup_message_rows(_rows_to_dicts(rows))
     except sqlite3.OperationalError as exc:
         log.warning("search_messages(%r) failed: %s", query, exc)
         return []
@@ -577,7 +568,7 @@ def get_sender_stats(conn: sqlite3.Connection, address: str) -> dict[str, Any]:
     # We look for messages in Sent mailboxes that share a conversation_id with
     # a message from this sender.  Falls back to 0 if threads table is absent.
     replied_count = 0
-    if _table_exists(conn, "messages") and message_count > 0:
+    if table_exists(conn, "messages") and message_count > 0:
         reply_sql = """
             SELECT COUNT(DISTINCT sent.conversation_id) AS replied_count
             FROM messages sent

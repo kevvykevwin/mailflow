@@ -8,16 +8,25 @@ All writes are protected by a threading.Lock.
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
 
 # ─────────────────────────────────────────────
+# Shared paths
+# ─────────────────────────────────────────────
+
+APP_SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "mailflow"
+STATE_DB_PATH = APP_SUPPORT_DIR / "state.db"
+SCHEMA_PATH = Path(__file__).parent.parent / "db" / "schema.sql"
+
+# ─────────────────────────────────────────────
 # Defaults
 # ─────────────────────────────────────────────
 
-_APP_SUPPORT = Path.home() / "Library" / "Application Support" / "mailflow"
-_CONFIG_PATH = _APP_SUPPORT / "config.json"
+_APP_SUPPORT = APP_SUPPORT_DIR  # kept for internal use
+_CONFIG_PATH = APP_SUPPORT_DIR / "config.json"
 
 DEFAULTS: dict[str, Any] = {
     # Screener: log only, don't move messages yet
@@ -102,3 +111,32 @@ class Config:
 
     def __repr__(self) -> str:
         return f"Config(path={self._path!r}, data={self._data!r})"
+
+
+# ─────────────────────────────────────────────
+# State DB initializer
+# ─────────────────────────────────────────────
+
+
+def init_state_db(path: Path | None = None) -> sqlite3.Connection:
+    """Open the state DB, apply schema, set WAL mode.
+
+    Args:
+        path: Override the default :data:`STATE_DB_PATH`. Primarily used in
+              tests to point at a temporary directory.
+
+    Returns:
+        An open :class:`sqlite3.Connection` with WAL journal mode and foreign
+        keys enabled.  The schema is applied idempotently
+        (``CREATE TABLE IF NOT EXISTS``).
+    """
+    db_path = path or STATE_DB_PATH
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA foreign_keys = ON")
+    schema = SCHEMA_PATH.read_text(encoding="utf-8")
+    conn.executescript(schema)
+    conn.commit()
+    return conn

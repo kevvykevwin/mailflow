@@ -6,4 +6,12 @@ build/
 .eggs/
 *.so
 .pytest_cache/
+.ruff_cache/
 .venv/
+.env
+.env.*
+*.db
+*.pem
+*.key
+.DS_Store
+config.json

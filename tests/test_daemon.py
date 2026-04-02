@@ -545,3 +545,123 @@ def test_init_db_wal_mode(tmp_path: Path):
         assert row[0] == "wal"
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# on_created → _process_emlx bridge (2 tests)
+# ---------------------------------------------------------------------------
+
+
+def test_on_created_schedules_process_for_emlx(state_db: sqlite3.Connection, tmp_path: Path):
+    """on_created fires _process_emlx for .emlx files via the asyncio event loop."""
+    loop = MagicMock()
+    handler = EmlxHandler(loop, state_db, mail_db=None, cfg=_make_cfg())
+
+    emlx_path = tmp_path / "12345.emlx"
+    emlx_path.touch()
+
+    event = MagicMock()
+    event.is_directory = False
+    event.src_path = str(emlx_path)
+
+    handler.on_created(event)
+
+    # call_soon_threadsafe should have been called once (schedules async work)
+    assert loop.call_soon_threadsafe.call_count == 1
+
+
+def test_on_created_ignores_non_emlx(state_db: sqlite3.Connection, tmp_path: Path):
+    """on_created ignores .txt, .partial.emlx, directories."""
+    loop = MagicMock()
+    handler = EmlxHandler(loop, state_db, mail_db=None, cfg=_make_cfg())
+
+    # Non-emlx file
+    event = MagicMock()
+    event.is_directory = False
+    event.src_path = str(tmp_path / "notes.txt")
+    handler.on_created(event)
+    assert loop.call_soon_threadsafe.call_count == 0
+
+    # Directory
+    event.is_directory = True
+    event.src_path = str(tmp_path / "somedir")
+    handler.on_created(event)
+    assert loop.call_soon_threadsafe.call_count == 0
+
+    # .partial.emlx bundle
+    event.is_directory = False
+    partial_dir = tmp_path / "msg.partial.emlx"
+    partial_dir.mkdir()
+    event.src_path = str(partial_dir / "12345.emlx")
+    handler.on_created(event)
+    assert loop.call_soon_threadsafe.call_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Integration: real file write → full pipeline (1 test)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_real_file_triggers_pipeline(state_db: sqlite3.Connection, tmp_path: Path):
+    """Write a real .emlx file into a watched directory, verify pipeline runs.
+
+    Uses a real watchdog Observer on a temp dir. The pipeline functions are
+    mocked so we only test the FSEvents→on_created→_process_emlx chain.
+    """
+    from watchdog.observers import Observer
+
+    loop = asyncio.get_event_loop()
+    handler = EmlxHandler(loop, state_db, mail_db=None, cfg=_make_cfg())
+
+    # Track whether _process_emlx was called
+    processed = asyncio.Event()
+    original_process = handler._process_emlx
+
+    async def tracking_process(path):
+        await original_process(path)
+        processed.set()
+
+    handler._process_emlx = tracking_process
+
+    # Start watching tmp_path
+    observer = Observer()
+    observer.schedule(handler, str(tmp_path), recursive=True)
+    observer.start()
+
+    try:
+        # Copy the sample .emlx fixture into the watched directory
+        sample_src = Path(__file__).parent / "fixtures" / "sample.emlx"
+        sample_content = sample_src.read_bytes()
+
+        # Write as "99999.emlx" (numeric stem = valid ROWID)
+        target = tmp_path / "99999.emlx"
+
+        # Mock the pipeline functions so we don't need real Mail.app data
+        with (
+            patch("mailflow.daemon.parse_emlx") as mock_parse,
+            patch("mailflow.daemon.screener.screen_message", return_value=_make_screen_result()),
+            patch("mailflow.daemon.classify_message", return_value=_make_classification_result()),
+            patch("mailflow.daemon.save_classification"),
+            patch("mailflow.daemon.track_sent_message"),
+        ):
+            mock_parse.return_value = _make_fake_message()
+
+            # Write the file — this should trigger FSEvents → on_created → _process_emlx
+            target.write_bytes(sample_content)
+
+            # Wait for pipeline to fire (up to 5s for FSEvents latency)
+            try:
+                await asyncio.wait_for(processed.wait(), timeout=5.0)
+            except asyncio.TimeoutError:
+                pytest.fail(
+                    "Daemon did not process .emlx within 5s — pipeline is sleeping"
+                )
+
+            # Verify parse_emlx was called with the written file
+            mock_parse.assert_called_once()
+            actual_path = mock_parse.call_args[0][0]
+            assert actual_path.name == "99999.emlx"
+    finally:
+        observer.stop()
+        observer.join(timeout=3)

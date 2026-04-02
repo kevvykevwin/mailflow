@@ -14,6 +14,7 @@ import pytest
 from mailflow.features.reply_tracker import (
     ReplyMatch,
     TrackedMessage,
+    _parse_envelope_rowid,
     check_for_reply,
     get_reply_tracker_stats,
     get_sender_window,
@@ -579,3 +580,108 @@ def test_check_for_reply_finds_reply(state_db, mail_db):
     assert result.original_message_id == "<conv303@test>"
     assert result.reply_message_id == "9"   # ROWID of the inbox reply
     assert result.reply_date == pytest.approx(1_700_006_000.0)
+
+
+# ===========================================================================
+# _parse_envelope_rowid (unit tests)
+# ===========================================================================
+
+
+def test_parse_envelope_rowid_valid():
+    """Returns the integer ROWID for a well-formed synthetic message_id."""
+    assert _parse_envelope_rowid("<envelope-rowid-42@mailflow>") == 42
+    assert _parse_envelope_rowid("<envelope-rowid-1@mailflow>") == 1
+    assert _parse_envelope_rowid("<envelope-rowid-999999@mailflow>") == 999_999
+
+
+def test_parse_envelope_rowid_rfc2822_returns_none():
+    """Standard RFC-2822 Message-IDs return None (triggers timestamp fallback)."""
+    assert _parse_envelope_rowid("<CABm1234@mail.gmail.com>") is None
+    assert _parse_envelope_rowid("<unique-id@example.org>") is None
+    assert _parse_envelope_rowid("") is None
+
+
+def test_parse_envelope_rowid_partial_match_returns_none():
+    """Partial or malformed synthetic IDs return None."""
+    assert _parse_envelope_rowid("<envelope-rowid-@mailflow>") is None
+    assert _parse_envelope_rowid("envelope-rowid-5@mailflow") is None  # no angle brackets
+    assert _parse_envelope_rowid("<envelope-rowid-5@other>") is None   # wrong domain
+
+
+# ===========================================================================
+# check_for_reply — ROWID path (4 tests)
+# ===========================================================================
+
+
+def test_check_for_reply_rowid_path_finds_reply(state_db, mail_db):
+    """ROWID path resolves conversation_id directly and finds a later inbox message.
+
+    Test DB: ROWID=100 (Sent, conv=303, date_sent=1_700_005_500) is inserted into
+    mail_db; ROWID=9 (INBOX, conv=303, date_received=1_700_006_000) is already there.
+    Tracking uses the synthetic message_id <envelope-rowid-100@mailflow>.
+    """
+    mail_db.execute(
+        """
+        INSERT INTO messages
+            (ROWID, subject, sender, mailbox, flags,
+             date_sent, date_received, date_last_viewed, conversation_id)
+        VALUES (100, 1, 5, 2, 1, ?, ?, NULL, 303)
+        """,
+        (1_700_005_500, 1_700_005_500),
+    )
+    mail_db.commit()
+
+    sent_at = 1_700_005_500.0
+    _insert_tracked(state_db, "<envelope-rowid-100@mailflow>", sent_at=sent_at, window_days=3)
+
+    result = check_for_reply(
+        state_db, mail_db, "<envelope-rowid-100@mailflow>", now=BASE_TIME
+    )
+
+    assert result is not None
+    assert isinstance(result, ReplyMatch)
+    assert result.original_message_id == "<envelope-rowid-100@mailflow>"
+    assert result.reply_message_id == "9"
+    assert result.reply_date == pytest.approx(1_700_006_000.0)
+
+
+def test_check_for_reply_rowid_path_no_reply(state_db, mail_db):
+    """ROWID path returns None when no inbox message arrives after the sent time.
+
+    ROWID=2 (Sent, conv=101, date_sent=1_700_000_200); the only other conv=101
+    message is ROWID=1 (INBOX, date_received=1_700_000_100) which is EARLIER.
+    """
+    sent_at = 1_700_000_200.0
+    _insert_tracked(state_db, "<envelope-rowid-2@mailflow>", sent_at=sent_at, window_days=3)
+
+    result = check_for_reply(
+        state_db, mail_db, "<envelope-rowid-2@mailflow>", now=BASE_TIME
+    )
+
+    assert result is None
+
+
+def test_check_for_reply_rowid_not_in_envelope_index(state_db, mail_db):
+    """ROWID path returns None when the ROWID does not exist in messages."""
+    _insert_tracked(state_db, "<envelope-rowid-99999@mailflow>", sent_at=BASE_TIME, window_days=3)
+
+    result = check_for_reply(
+        state_db, mail_db, "<envelope-rowid-99999@mailflow>", now=BASE_TIME
+    )
+
+    assert result is None
+
+
+def test_check_for_reply_rowid_no_conversation_id(state_db, mail_db):
+    """ROWID path returns None when messages.conversation_id IS NULL for that row.
+
+    ROWID=3 in the test DB has conversation_id=NULL.
+    """
+    sent_at = 1_700_001_000.0
+    _insert_tracked(state_db, "<envelope-rowid-3@mailflow>", sent_at=sent_at, window_days=3)
+
+    result = check_for_reply(
+        state_db, mail_db, "<envelope-rowid-3@mailflow>", now=BASE_TIME
+    )
+
+    assert result is None

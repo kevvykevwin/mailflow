@@ -78,14 +78,12 @@ class Config:
 
     def load(self) -> None:
         """Load config from disk, merging with defaults for missing keys."""
-        if not self._path.exists():
-            return
         try:
             on_disk: dict[str, Any] = json.loads(
                 self._path.read_text(encoding="utf-8")
             )
-        except (json.JSONDecodeError, OSError):
-            # Corrupted or unreadable — start from defaults
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            # Missing, corrupted, or unreadable — start from defaults
             return
         with self._lock:
             # Defaults fill in any key not present on disk (forward-compat)

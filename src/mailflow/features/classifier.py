@@ -84,16 +84,14 @@ _RECENCY_LAMBDA: float = 0.97
 # ---------------------------------------------------------------------------
 
 _domain_data: dict[str, Any] | None = None
+_cached_transactional: frozenset[str] | None = None
+_cached_esp: frozenset[str] | None = None
+_cached_noreply: list[re.Pattern[str]] | None = None
 
 
 def _load_domain_data() -> dict[str, Any]:
-    """Lazily load and cache transactional_domains.yaml.
-
-    Returns a dict with keys matching the YAML structure (ecommerce, travel,
-    finance, food_delivery, services, social, noreply_patterns, esp_domains).
-    Logs a warning and returns empty defaults on any load failure.
-    """
-    global _domain_data
+    """Lazily load and cache transactional_domains.yaml and derived structures."""
+    global _domain_data, _cached_transactional, _cached_esp, _cached_noreply
     if _domain_data is not None:
         return _domain_data
 
@@ -114,38 +112,45 @@ def _load_domain_data() -> dict[str, Any]:
         log.warning("Failed to load transactional_domains.yaml: %s", exc)
         _domain_data = {}
 
-    return _domain_data
-
-
-def _transactional_domains() -> frozenset[str]:
-    """Return a flat frozenset of all transactional sender domains."""
-    data = _load_domain_data()
+    # Pre-cache derived structures so they aren't rebuilt on every classify call
     domains: set[str] = set()
     for key in ("ecommerce", "travel", "finance", "food_delivery", "services", "social"):
-        for d in data.get(key, []):
+        for d in _domain_data.get(key, []):
             if isinstance(d, str):
                 domains.add(d.lower())
-    return frozenset(domains)
+    _cached_transactional = frozenset(domains)
 
-
-def _esp_domains() -> frozenset[str]:
-    """Return a frozenset of known ESP sender domains."""
-    data = _load_domain_data()
-    return frozenset(
-        d.lower() for d in data.get("esp_domains", []) if isinstance(d, str)
+    _cached_esp = frozenset(
+        d.lower() for d in _domain_data.get("esp_domains", []) if isinstance(d, str)
     )
 
-
-def _noreply_patterns() -> list[re.Pattern[str]]:
-    """Return compiled noreply regex patterns from the YAML."""
-    data = _load_domain_data()
     compiled: list[re.Pattern[str]] = []
-    for pattern_str in data.get("noreply_patterns", []):
+    for pattern_str in _domain_data.get("noreply_patterns", []):
         try:
             compiled.append(re.compile(pattern_str, re.IGNORECASE))
         except re.error as exc:
             log.warning("Invalid noreply pattern %r: %s", pattern_str, exc)
-    return compiled
+    _cached_noreply = compiled
+
+    return _domain_data
+
+
+def _transactional_domains() -> frozenset[str]:
+    """Return cached frozenset of all transactional sender domains."""
+    _load_domain_data()
+    return _cached_transactional or frozenset()
+
+
+def _esp_domains() -> frozenset[str]:
+    """Return cached frozenset of known ESP sender domains."""
+    _load_domain_data()
+    return _cached_esp or frozenset()
+
+
+def _noreply_patterns() -> list[re.Pattern[str]]:
+    """Return cached compiled noreply regex patterns."""
+    _load_domain_data()
+    return _cached_noreply or []
 
 
 # ---------------------------------------------------------------------------
@@ -745,3 +750,21 @@ def get_classification_stats(state_db: sqlite3.Connection) -> dict[str, Any]:
         log.warning("get_classification_stats failed: %s", exc)
 
     return stats
+
+
+def get_message_ids_by_category(
+    state_db: sqlite3.Connection,
+    category: str,
+    limit: int = 500,
+) -> set[int]:
+    """Return message IDs classified under *category*."""
+    if category not in VALID_CATEGORIES:
+        return set()
+    try:
+        rows = state_db.execute(
+            "SELECT message_id FROM classifications WHERE category = ? LIMIT ?",
+            (category, limit),
+        ).fetchall()
+        return {row[0] for row in rows}
+    except sqlite3.OperationalError:
+        return set()

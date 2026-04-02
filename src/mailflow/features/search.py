@@ -313,6 +313,9 @@ def build_index(
     total = len(rows)
     log.info("build_index: %d messages to index (last %d days)", total, progressive_days)
 
+    # Build .emlx path lookup table once (avoids per-message rglob)
+    emlx_lookup = _build_emlx_lookup(mail_path)
+
     indexed_count = 0
     skipped_count = 0
     batch: list[dict[str, Any]] = []
@@ -327,7 +330,7 @@ def build_index(
         date_sent = float(row["date_sent"] or 0.0)
 
         # Try to read body from .emlx file
-        body = _read_emlx_body(mail_path, message_id, parse_emlx)
+        body = _read_emlx_body_fast(emlx_lookup, message_id, parse_emlx)
 
         if body is None:
             # .emlx not found or parse error — index without body
@@ -370,38 +373,63 @@ def build_index(
     }
 
 
+def _build_emlx_lookup(mail_path: Path) -> dict[str, Path]:
+    """Scan all .emlx files once and return a {stem: Path} lookup table.
+
+    This replaces per-message rglob calls, making index building O(1) per
+    message lookup instead of O(filesystem_size).
+    """
+    lookup: dict[str, Path] = {}
+    try:
+        for p in mail_path.rglob("*.emlx"):
+            if any(part.endswith(".partial.emlx") for part in p.parts):
+                continue
+            lookup[p.stem] = p
+    except Exception as exc:
+        log.warning("_build_emlx_lookup: scan failed: %s", exc)
+    log.debug("_build_emlx_lookup: %d .emlx files indexed", len(lookup))
+    return lookup
+
+
+def _read_emlx_body_fast(
+    lookup: dict[str, Path],
+    message_id: int,
+    parse_emlx_fn: Any,
+) -> str | None:
+    """Look up and parse the .emlx file for *message_id* using pre-built lookup."""
+    emlx_path = lookup.get(str(message_id))
+    if emlx_path is None:
+        return None
+    try:
+        msg = parse_emlx_fn(emlx_path)
+        return msg.body_text or ""
+    except Exception as exc:
+        log.debug("_read_emlx_body_fast: parse error for %s: %s", emlx_path, exc)
+        return None
+
+
 def _read_emlx_body(
     mail_path: Path,
     message_id: int,
     parse_emlx_fn: Any,
 ) -> str | None:
-    """Locate and parse the .emlx file for *message_id*, returning body text.
+    """Locate and parse the .emlx file for *message_id* via rglob (fallback).
 
-    The .emlx filename is ``{message_id}.emlx`` and lives somewhere under
-    *mail_path*.  We use rglob for discovery since the directory tree is deep.
-
-    Returns None if the file is not found or cannot be parsed.
+    Prefer _read_emlx_body_fast with a pre-built lookup table for bulk operations.
     """
-    # Fast path: search for the specific filename
     pattern = f"{message_id}.emlx"
     matches = list(mail_path.rglob(pattern))
-
-    # Exclude files inside .partial.emlx bundle directories
     matches = [
         p for p in matches
         if not any(part.endswith(".partial.emlx") for part in p.parts)
     ]
-
     if not matches:
-        log.debug("_read_emlx_body: no .emlx found for message_id=%d", message_id)
         return None
-
-    emlx_path = matches[0]
     try:
-        msg = parse_emlx_fn(emlx_path)
+        msg = parse_emlx_fn(matches[0])
         return msg.body_text or ""
     except Exception as exc:
-        log.debug("_read_emlx_body: parse error for %s: %s", emlx_path, exc)
+        log.debug("_read_emlx_body: parse error for %s: %s", matches[0], exc)
         return None
 
 

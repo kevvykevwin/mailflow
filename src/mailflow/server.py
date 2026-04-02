@@ -35,6 +35,7 @@ from mailflow.features.classifier import (
     ClassificationResult,
     classify_message,
     get_classification_stats,
+    get_message_ids_by_category,
     record_correction,
     save_classification,
 )
@@ -401,11 +402,7 @@ def get_priority_inbox(ctx: Context, limit: int = 20) -> str:
         vip_rows = list_messages(mail_db, limit=limit, unread_only=True)
         # Filter to messages classified as VIP in state_db
         if vip_rows:
-            vip_ids = {r["message_id"] for r in vip_rows}
-            vip_classifications = state_db.execute(
-                "SELECT message_id FROM classifications WHERE category = 'vip'"
-            ).fetchall()
-            classified_vip_ids = {r["message_id"] for r in vip_classifications}
+            classified_vip_ids = get_message_ids_by_category(state_db, "vip")
             vip_unread = [r for r in vip_rows if r["message_id"] in classified_vip_ids]
         else:
             vip_unread = []

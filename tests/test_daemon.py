@@ -11,7 +11,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -609,7 +609,7 @@ async def test_real_file_triggers_pipeline(state_db: sqlite3.Connection, tmp_pat
     Uses a real watchdog Observer on a temp dir. The pipeline functions are
     mocked so we only test the FSEvents→on_created→_process_emlx chain.
     """
-    from watchdog.observers import Observer
+    from watchdog.observers.polling import PollingObserver
 
     loop = asyncio.get_running_loop()
     handler = EmlxHandler(loop, state_db, mail_db=None, cfg=_make_cfg())
@@ -627,7 +627,7 @@ async def test_real_file_triggers_pipeline(state_db: sqlite3.Connection, tmp_pat
     handler._process_emlx = tracking_process
 
     # Start watching tmp_path
-    observer = Observer()
+    observer = PollingObserver()
     observer.schedule(handler, str(tmp_path), recursive=True)
     observer.start()
 

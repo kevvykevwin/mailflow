@@ -27,6 +27,7 @@ dev = [
 
 [project.scripts]
 mailflow-daemon = "mailflow.daemon:main"
+mailflow-doctor = "mailflow.doctor:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mailflow"]

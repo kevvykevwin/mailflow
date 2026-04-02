@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mailflow"
-version = "0.2.0"
+version = "0.2.1"
 description = "Power layer for macOS Mail.app — Screener, Split Inbox, Reply Tracker, AI Triage"
 requires-python = ">=3.12"
 dependencies = [

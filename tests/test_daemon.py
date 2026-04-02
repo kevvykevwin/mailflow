@@ -611,16 +611,18 @@ async def test_real_file_triggers_pipeline(state_db: sqlite3.Connection, tmp_pat
     """
     from watchdog.observers import Observer
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     handler = EmlxHandler(loop, state_db, mail_db=None, cfg=_make_cfg())
 
     # Track whether _process_emlx was called
     processed = asyncio.Event()
     original_process = handler._process_emlx
 
-    async def tracking_process(path):
-        await original_process(path)
-        processed.set()
+    async def tracking_process(path: Path) -> None:
+        try:
+            await original_process(path)
+        finally:
+            processed.set()
 
     handler._process_emlx = tracking_process
 

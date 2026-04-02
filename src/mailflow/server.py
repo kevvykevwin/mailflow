@@ -25,7 +25,6 @@ from mailflow.core.config import Config, STATE_DB_PATH, init_state_db
 from mailflow.core.sqlite_reader import (
     discover_mail_path,
     get_message,
-    list_mailboxes,
     list_messages,
     open_envelope_index,
     search_messages,
@@ -601,8 +600,8 @@ async def move_message(ctx: Context, message_id: int, to_mailbox: str) -> str:
     error = response.get("error", "unknown error")
     if "daemon not running" in error.lower():
         return (
-            f"Cannot move message: daemon not running. "
-            f"Start it with: mailflow-daemon"
+            "Cannot move message: daemon not running. "
+            "Start it with: mailflow-daemon"
         )
     return f"Failed to move message #{message_id}: {error}"
 

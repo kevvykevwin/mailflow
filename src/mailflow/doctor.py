@@ -18,7 +18,6 @@ Health checks (exit 0 if all pass, 1 if any fail):
 from __future__ import annotations
 
 import argparse
-import os
 import socket
 import sqlite3
 import subprocess

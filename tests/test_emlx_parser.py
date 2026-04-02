@@ -129,7 +129,6 @@ def test_parse_emlx_basic(sample_emlx_path: Path):
 
 def test_parse_emlx_date(sample_emlx_path: Path):
     """date field should be a timezone-aware datetime."""
-    from datetime import timezone
     msg = parse_emlx(sample_emlx_path)
     assert msg.date is not None
     assert msg.date.year == 2024

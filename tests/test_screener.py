@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from mailflow.features.screener import (
-    ScreenResult,
     approve_sender,
     block_sender,
     extract_list_id,
@@ -251,7 +250,7 @@ def test_seed_known_senders_respects_blocked(state_db, test_db_conn):
 
 def test_seed_known_senders_idempotent(state_db, test_db_conn):
     """Running seed twice does not duplicate entries."""
-    count1 = seed_known_senders(state_db, test_db_conn)
+    seed_known_senders(state_db, test_db_conn)
     count2 = seed_known_senders(state_db, test_db_conn)
     # Second run adds zero new rows
     assert count2 == 0

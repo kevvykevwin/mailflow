@@ -249,7 +249,6 @@ def classify_by_rules(
     Returns:
         A ClassificationResult if a rule matched, otherwise None.
     """
-    signals: list[str] = []
     sender_domain = _extract_domain(sender)
 
     # ── Newsletter detection ──────────────────────────────────────────────

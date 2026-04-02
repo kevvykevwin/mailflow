@@ -13,7 +13,6 @@ import pytest
 
 from mailflow.features.reply_tracker import (
     ReplyMatch,
-    TrackedMessage,
     _parse_envelope_rowid,
     check_for_reply,
     get_reply_tracker_stats,

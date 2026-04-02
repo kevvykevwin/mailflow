@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 
 from fastmcp import Context, FastMCP
 
-from mailflow.core.config import Config
+from mailflow.core.config import Config, STATE_DB_PATH, init_state_db
 from mailflow.core.sqlite_reader import (
     discover_mail_path,
     get_message,
@@ -84,12 +84,6 @@ def _csv_row(*fields: Any) -> str:
 # Lifespan
 # ---------------------------------------------------------------------------
 
-_STATE_DB_PATH = (
-    Path.home() / "Library" / "Application Support" / "mailflow" / "state.db"
-)
-_SCHEMA_PATH = Path(__file__).parent / "db" / "schema.sql"
-
-
 @asynccontextmanager
 async def lifespan(server: FastMCP):  # type: ignore[type-arg]
     """Open mail DB + state DB connections and yield them to all tools."""
@@ -107,14 +101,8 @@ async def lifespan(server: FastMCP):  # type: ignore[type-arg]
         log.warning("Mail.app data not found: %s", exc)
 
     # ── mailflow state DB ─────────────────────────────────────────────────
-    _STATE_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    state_db = sqlite3.connect(str(_STATE_DB_PATH), check_same_thread=False)
-    state_db.row_factory = sqlite3.Row
-
-    # Apply schema (idempotent — all CREATE TABLE IF NOT EXISTS)
-    schema = _SCHEMA_PATH.read_text(encoding="utf-8")
-    state_db.executescript(schema)
-    state_db.commit()
+    state_db = init_state_db()
+    log.info("state DB ready: %s", STATE_DB_PATH)
 
     # ── Search index ──────────────────────────────────────────────────────
     try:

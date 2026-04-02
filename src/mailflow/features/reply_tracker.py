@@ -12,10 +12,13 @@ discover sent messages and to find replies via conversation_id.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
 from typing import Any
+
+from mailflow.core.sqlite_reader import table_exists
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +34,21 @@ _SENDER_WINDOW_KEY_PREFIX = "reply_window:"
 
 # Mailbox URL substrings that identify Sent mailboxes (case-insensitive).
 _SENT_MAILBOX_PATTERNS = ("SENT", "Sent Messages", "Sent Items")
+
+# Regex matching the synthetic message_id format produced for Envelope Index
+# messages: "<envelope-rowid-N@mailflow>" where N is the messages.ROWID.
+_ENVELOPE_ROWID_RE = re.compile(r"<envelope-rowid-(\d+)@mailflow>")
+
+
+def _parse_envelope_rowid(message_id: str) -> int | None:
+    """Return the Envelope Index ROWID embedded in a synthetic message_id, or None.
+
+    Synthetic IDs have the form ``<envelope-rowid-N@mailflow>``.  For any
+    other ID format (including real RFC-2822 Message-IDs) this returns None,
+    causing the caller to fall back to timestamp-based matching.
+    """
+    m = _ENVELOPE_ROWID_RE.match(message_id)
+    return int(m.group(1)) if m else None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -225,40 +243,84 @@ def check_for_reply(
     sent_at: float = row["sent_at"] if isinstance(row, sqlite3.Row) else row[0]
 
     # Step 1: find conversation_id for the original sent message.
-    # We match on sent_at timestamp within the Sent mailbox.
-    conv_sql = """
-        SELECT DISTINCT m.conversation_id
-        FROM messages m
-        JOIN mailboxes mb ON m.mailbox = mb.ROWID
-        WHERE mb.url IS NOT NULL
-          AND m.conversation_id IS NOT NULL
-          AND ABS(m.date_sent - ?) < 5
-        ORDER BY m.ROWID
-        LIMIT 10
-    """
-    try:
-        conv_rows = mail_db.execute(conv_sql, (sent_at,)).fetchall()
-    except sqlite3.OperationalError as exc:
-        log.warning("check_for_reply: conversation lookup failed: %s", exc)
-        return None
+    #
+    # Primary path (precise): if the message_id encodes an Envelope Index ROWID
+    # (synthetic format "<envelope-rowid-N@mailflow>"), look up the row directly.
+    # This avoids false matches when multiple messages are sent within 5 seconds.
+    #
+    # Fallback path (manual tracking): match on sent_at timestamp within a ±5 s
+    # window — the original behaviour for real RFC-2822 Message-IDs.
+    envelope_rowid = _parse_envelope_rowid(original_message_id)
 
-    if not conv_rows:
+    if envelope_rowid is not None:
+        # ROWID-based lookup: single unambiguous row.
+        try:
+            rowid_row = mail_db.execute(
+                "SELECT conversation_id FROM messages WHERE ROWID = ?",
+                (envelope_rowid,),
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            log.warning("check_for_reply: ROWID lookup failed: %s", exc)
+            return None
+
+        if rowid_row is None:
+            log.debug(
+                "check_for_reply: ROWID %d not found in Envelope Index for %r",
+                envelope_rowid,
+                original_message_id,
+            )
+            return None
+
+        conv_id = rowid_row["conversation_id"] if isinstance(rowid_row, sqlite3.Row) else rowid_row[0]
+        if conv_id is None:
+            log.debug(
+                "check_for_reply: ROWID %d has no conversation_id for %r",
+                envelope_rowid,
+                original_message_id,
+            )
+            return None
+
+        conv_ids = [conv_id]
         log.debug(
-            "check_for_reply: no conversation found near sent_at=%.0f for %r",
-            sent_at,
+            "check_for_reply: ROWID path → conversation_id=%s for %r",
+            conv_id,
             original_message_id,
         )
-        return None
+    else:
+        # Timestamp-based fallback for manually tracked messages.
+        conv_sql = """
+            SELECT DISTINCT m.conversation_id
+            FROM messages m
+            JOIN mailboxes mb ON m.mailbox = mb.ROWID
+            WHERE mb.url IS NOT NULL
+              AND m.conversation_id IS NOT NULL
+              AND ABS(m.date_sent - ?) < 5
+            ORDER BY m.ROWID
+            LIMIT 10
+        """
+        try:
+            conv_rows = mail_db.execute(conv_sql, (sent_at,)).fetchall()
+        except sqlite3.OperationalError as exc:
+            log.warning("check_for_reply: conversation lookup failed: %s", exc)
+            return None
 
-    # Collect candidate conversation IDs (usually just one).
-    conv_ids = [
-        (r["conversation_id"] if isinstance(r, sqlite3.Row) else r[0])
-        for r in conv_rows
-        if (r["conversation_id"] if isinstance(r, sqlite3.Row) else r[0]) is not None
-    ]
+        if not conv_rows:
+            log.debug(
+                "check_for_reply: no conversation found near sent_at=%.0f for %r",
+                sent_at,
+                original_message_id,
+            )
+            return None
 
-    if not conv_ids:
-        return None
+        # Collect candidate conversation IDs (usually just one).
+        conv_ids = [
+            (r["conversation_id"] if isinstance(r, sqlite3.Row) else r[0])
+            for r in conv_rows
+            if (r["conversation_id"] if isinstance(r, sqlite3.Row) else r[0]) is not None
+        ]
+
+        if not conv_ids:
+            return None
 
     # Step 2: find a newer message in the same conversation that is NOT
     # in a Sent mailbox.
@@ -603,7 +665,7 @@ def scan_sent_mailbox(
 
 def _fetch_primary_recipient(mail_db: sqlite3.Connection, message_rowid: int) -> str | None:
     """Return the primary To: recipient address for a message in the Envelope Index."""
-    if not _table_exists_mail(mail_db, "recipients"):
+    if not table_exists(mail_db, "recipients"):
         return None
 
     sql = """
@@ -624,14 +686,6 @@ def _fetch_primary_recipient(mail_db: sqlite3.Connection, message_rowid: int) ->
     except sqlite3.OperationalError as exc:
         log.debug("_fetch_primary_recipient(%d) failed: %s", message_rowid, exc)
         return None
-
-
-def _table_exists_mail(conn: sqlite3.Connection, table: str) -> bool:
-    """Return True if *table* exists in the given connection's database."""
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-    ).fetchone()
-    return row is not None
 
 
 def scan_for_replies(

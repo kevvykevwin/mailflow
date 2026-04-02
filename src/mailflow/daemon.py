@@ -25,7 +25,7 @@ from typing import Any
 from watchdog.events import FileCreatedEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
-from mailflow.core.config import Config
+from mailflow.core.config import APP_SUPPORT_DIR, STATE_DB_PATH, Config, init_state_db
 from mailflow.core.emlx_parser import parse_emlx
 from mailflow.features import screener
 from mailflow.features.classifier import (
@@ -45,10 +45,8 @@ logger = logging.getLogger(__name__)
 # Paths
 # ─────────────────────────────────────────────
 
-_SCHEMA_SQL = Path(__file__).parent / "db" / "schema.sql"
-_APP_SUPPORT = Path.home() / "Library" / "Application Support" / "mailflow"
-_STATE_DB = _APP_SUPPORT / "state.db"
-_PID_FILE = _APP_SUPPORT / "daemon.pid"
+_APP_SUPPORT = APP_SUPPORT_DIR  # alias kept so tests can patch mailflow.daemon._APP_SUPPORT
+_PID_FILE = APP_SUPPORT_DIR / "daemon.pid"
 
 _RETRY_DELAY = 0.2  # seconds to wait before retrying a partial .emlx parse
 
@@ -102,18 +100,14 @@ def _release_pid_lock() -> None:
 # State DB
 # ─────────────────────────────────────────────
 
-def init_db(path: Path = _STATE_DB) -> sqlite3.Connection:
-    """Open (or create) the state DB and apply the schema SQL."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA foreign_keys = ON")
+def init_db(path: Path | None = None) -> sqlite3.Connection:
+    """Open (or create) the state DB and apply the schema SQL.
 
-    schema = _SCHEMA_SQL.read_text(encoding="utf-8")
-    conn.executescript(schema)
-    conn.commit()
-    logger.info("state DB ready: %s", path)
+    Thin shim over :func:`~mailflow.core.config.init_state_db` kept for
+    backward compatibility with existing tests and external callers.
+    """
+    conn = init_state_db(path)
+    logger.info("state DB ready: %s", path or STATE_DB_PATH)
     return conn
 
 

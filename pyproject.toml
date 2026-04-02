@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mailflow"
+version = "0.1.0"
+description = "Power layer for macOS Mail.app — Screener, Split Inbox, Reply Tracker, AI Triage"
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=2.0",
+    "watchdog>=4.0",
+    "imap-tools>=1.7",
+    "scikit-learn>=1.5",
+    "sentence-transformers>=3.0",
+    "sqlite-vec>=0.1",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+ollama = ["openai>=1.50"]
+mlx = ["mlx-lm>=0.20"]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+]
+
+[project.scripts]
+mailflow-daemon = "mailflow.daemon:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mailflow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

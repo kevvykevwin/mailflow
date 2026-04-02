@@ -98,9 +98,11 @@ class OllamaBackend:
         self._base_url = base_url
         self._model = model or select_model()
 
+        self._client: object | None = None
         try:
-            import openai as _openai  # noqa: F401
+            import openai
             self._openai_available = True
+            self._client = openai.OpenAI(api_key="ollama", base_url=self._base_url)
         except ImportError:
             self._openai_available = False
             log.debug("OllamaBackend: openai package not installed")
@@ -142,10 +144,7 @@ class OllamaBackend:
             raise LLMError("OllamaBackend is not available")
 
         try:
-            import openai
-
-            client = openai.OpenAI(api_key="ollama", base_url=self._base_url)
-            response = client.chat.completions.create(
+            response = self._client.chat.completions.create(
                 model=self._model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=max_tokens,

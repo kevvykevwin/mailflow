@@ -26,6 +26,7 @@ from watchdog.events import FileCreatedEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
 from mailflow.core.config import Config
+from mailflow.features import screener
 from mailflow.protocol import (
     SOCKET_PATH,
     CommandDispatcher,
@@ -143,41 +144,13 @@ def _build_dispatcher(db: sqlite3.Connection) -> CommandDispatcher:
     @dispatcher.register("approve_sender")
     async def _approve_sender(args: dict[str, Any]) -> dict[str, Any]:
         address: str = args["address"]
-        import time
-        now = time.time()
-        db.execute(
-            """
-            INSERT INTO known_senders (address, first_seen, last_seen, status, source, created_at, updated_at)
-            VALUES (?, ?, ?, 'allowed', 'manual', ?, ?)
-            ON CONFLICT(address) DO UPDATE SET
-                status     = 'allowed',
-                last_seen  = excluded.last_seen,
-                updated_at = excluded.updated_at
-            """,
-            (address.lower().strip(), now, now, now, now),
-        )
-        db.commit()
-        logger.info("approved sender: %s", address)
+        screener.approve_sender(db, address)
         return {"address": address, "status": "allowed"}
 
     @dispatcher.register("block_sender")
     async def _block_sender(args: dict[str, Any]) -> dict[str, Any]:
         address: str = args["address"]
-        import time
-        now = time.time()
-        db.execute(
-            """
-            INSERT INTO known_senders (address, first_seen, last_seen, status, source, created_at, updated_at)
-            VALUES (?, ?, ?, 'blocked', 'manual', ?, ?)
-            ON CONFLICT(address) DO UPDATE SET
-                status     = 'blocked',
-                last_seen  = excluded.last_seen,
-                updated_at = excluded.updated_at
-            """,
-            (address.lower().strip(), now, now, now, now),
-        )
-        db.commit()
-        logger.info("blocked sender: %s", address)
+        screener.block_sender(db, address)
         return {"address": address, "status": "blocked"}
 
     @dispatcher.register("classify_message")

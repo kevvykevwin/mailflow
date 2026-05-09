@@ -164,6 +164,16 @@ def test_load_empty_file_falls_back_to_defaults(tmp_path: Path):
     assert cfg.get("screener_shadow_mode") == DEFAULTS["screener_shadow_mode"]
 
 
+def test_load_non_object_json_falls_back_to_defaults(tmp_path: Path):
+    """load() should ignore valid JSON that is not a config object."""
+    config_path = tmp_path / "config.json"
+    config_path.write_text('["not", "a", "mapping"]', encoding="utf-8")
+
+    cfg = Config(path=config_path)
+    cfg.load()
+    assert cfg.get("screener_shadow_mode") == DEFAULTS["screener_shadow_mode"]
+
+
 # ---------------------------------------------------------------------------
 # Forward compatibility — new defaults not on disk
 # ---------------------------------------------------------------------------

@@ -467,6 +467,8 @@ def search_keyword(
     if not query or not query.strip():
         return []
 
+    if limit <= 0:
+        return []
     limit = min(limit, 200)
 
     # Build the WHERE clause for optional filters.
@@ -587,6 +589,8 @@ def search_semantic(
         log.debug("search_semantic: sqlite-vec not available, returning empty")
         return []
 
+    if limit <= 0:
+        return []
     limit = min(limit, 200)
 
     try:
@@ -651,7 +655,7 @@ def search_combined(
         List of dicts.  Keys vary by source but always include:
         message_id, subject, sender, score (float).
     """
-    if not keyword_query and not semantic_embedding:
+    if limit <= 0 or (not keyword_query and not semantic_embedding):
         return []
 
     if keyword_query and not semantic_embedding:

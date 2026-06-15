@@ -202,6 +202,13 @@ def test_keyword_empty_query(search_db):
     assert search_keyword(search_db, "   ") == []
 
 
+def test_keyword_non_positive_limit_returns_empty(search_db):
+    """A non-positive limit must not become an unbounded SQLite LIMIT."""
+    _index_sample(search_db, message_id=12, subject="Bounded result test")
+    assert search_keyword(search_db, "Bounded", limit=0) == []
+    assert search_keyword(search_db, "Bounded", limit=-1) == []
+
+
 def test_keyword_sender_filter(search_db):
     """The sender parameter restricts results to matching senders."""
     index_message(search_db, 6, "Report", "quarterly figures", "alice@example.com", 0.0)
@@ -260,6 +267,13 @@ def test_combined_no_query(search_db):
     _index_sample(search_db, message_id=21)
     results = search_combined(search_db)
     assert results == []
+
+
+def test_combined_non_positive_limit_returns_empty(search_db):
+    """search_combined should preserve max-results semantics for bad limits."""
+    _index_sample(search_db, message_id=23, subject="Combined bounded result")
+    assert search_combined(search_db, keyword_query="Combined", limit=0) == []
+    assert search_combined(search_db, keyword_query="Combined", limit=-1) == []
 
 
 def test_combined_score_field_present(search_db):
